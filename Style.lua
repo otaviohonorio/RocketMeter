@@ -880,3 +880,67 @@ end
 -- For the harnesses: the frame (text, box, buttons) and the key on screen.
 function Style.AskFrame() return askFrame end
 function Style.AskKey() return askState and askState.key end
+
+--------------------------------------------------------------------------------
+-- (26/11) THE MINIMAP BUTTON FOLLOWS THE MAP'S SHAPE. The user, on Forever with the map made square and larger by a
+-- minimap addon: the other addons' buttons sat on its square edge, ours kept going round the old circle. The addons
+-- that change the map's shape say so through the global `GetMinimapShape()` ("ROUND", "SQUARE", "CORNER-TOPLEFT",
+-- ...), the convention every minimap button reads; it is NOT the game's (the client's interface code has no such
+-- function). Reading it only ADDS (decided by the user, 26/11: "do it on its own, like the other buttons"): with no
+-- such addon the map is the game's round one, and the button stays on the circle as before.
+--------------------------------------------------------------------------------
+-- per quadrant, whether that quarter of the map is round: bottom-right, bottom-left, top-right, top-left
+local MINIMAP_QUADRANTS = {
+    ROUND = { true, true, true, true },
+    SQUARE = { false, false, false, false },
+    ["CORNER-TOPLEFT"] = { false, false, false, true },
+    ["CORNER-TOPRIGHT"] = { false, false, true, false },
+    ["CORNER-BOTTOMLEFT"] = { false, true, false, false },
+    ["CORNER-BOTTOMRIGHT"] = { true, false, false, false },
+    ["SIDE-LEFT"] = { false, true, false, true },
+    ["SIDE-RIGHT"] = { true, false, true, false },
+    ["SIDE-TOP"] = { false, false, true, true },
+    ["SIDE-BOTTOM"] = { true, true, false, false },
+    ["TRICORNER-TOPLEFT"] = { false, true, true, true },
+    ["TRICORNER-TOPRIGHT"] = { true, false, true, true },
+    ["TRICORNER-BOTTOMLEFT"] = { true, true, false, true },
+    ["TRICORNER-BOTTOMRIGHT"] = { true, true, true, false },
+}
+Style.MINIMAP_RIM = 5           -- the button's centre this far past the map's edge (24/10: half the width + 5)
+
+---The minimap's shape as the minimap addons announce it; "ROUND" when none does, or the answer is unknown.
+function Style.MinimapShape()
+    local ask = rawget(_G, "GetMinimapShape")
+    if type(ask) ~= "function" then return "ROUND" end
+    local ok, shape = pcall(ask)
+    if ok and MINIMAP_QUADRANTS[shape] then return shape end
+    return "ROUND"
+end
+
+---Puts a minimap button at `radians` around the map: on the circle where the map is round, on the box's edge where
+---it is square (the direction kept, pushed out until it meets the side).
+function Style.MinimapPoint(button, radians)
+    local x, y = math.cos(radians), math.sin(radians)
+    local quadrant = 1 + (x < 0 and 1 or 0) + (y > 0 and 2 or 0)
+    local w = Minimap:GetWidth() / 2 + Style.MINIMAP_RIM
+    local h = w
+    if not MINIMAP_QUADRANTS[Style.MinimapShape()][quadrant] then
+        h = Minimap:GetHeight() / 2 + Style.MINIMAP_RIM
+        local reach = math.max(math.abs(x), math.abs(y))
+        x, y = x / reach, y / reach
+    end
+    button:ClearAllPoints()
+    button:SetPoint("CENTER", Minimap, "CENTER", x * w, y * h)
+end
+
+---Places the button again when the map changes size, and after entering the world (the minimap addons announce the
+---shape while they load, some after ours).
+function Style.MinimapFollow(place)
+    Minimap:HookScript("OnSizeChanged", function() place() end)
+    local watch = CreateFrame("Frame")
+    watch:RegisterEvent("PLAYER_ENTERING_WORLD")
+    watch:SetScript("OnEvent", function()
+        place()
+        if C_Timer and C_Timer.After then C_Timer.After(1, place) end
+    end)
+end

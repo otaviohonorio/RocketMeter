@@ -1,3 +1,3 @@
-# Rocket Meter 0.99.2
+# Rocket Meter 0.99.3
 
-- Fixed: during combat, DPS and HPS could show as a long raw number (like "36.07...") instead of the short format ("36.1K"). They now use the same short format in and out of combat.
+- The minimap button now follows the map's shape: on a square minimap it sits on the square edge, like the other minimap buttons, instead of staying on the round path.
