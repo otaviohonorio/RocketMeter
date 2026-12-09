@@ -656,18 +656,32 @@ function Data.GetRows(sessionType, sortKey, columns, maxRows, ascending, offset)
     -- API calls per row for one per column.
     --- An actor's identity without using the GUID.
     ---
-    --- `classFilename` and `specIconID` are **`NeverSecret`** in the structure's documentation
-    --- (`DamageMeterCombatSource`), so they stay readable where the GUID is not -- inside
-    --- combat and during the whole key, which is exactly when the crossing failed and the
-    --- healer showed with no healing at all.
+    --- What stays readable where the GUID is not (inside combat, the whole key): `classFilename` and
+    --- `isLocalPlayer` are `NeverSecret` in the structure's documentation (`DamageMeterCombatSource`).
     ---
-    --- It is not a real identity: two players of the same specialization collide. That is why the
+    --- ⚑ (09/12) `specIconID` WAS `NeverSecret` UNTIL 12.1.5 AND IS `SecretValue` SINCE 12.1.7 (71138,
+    --- DamageMeterDocumentation.lua:203). The key was class + icon, so in combat nobody had a key: the union
+    --- did not bring the healer who did no damage (the user, in Timewalking dungeons: "só apareceu quando a
+    --- luta acabou") and the crossed columns stayed empty. Now: the local player is his own key, the icon
+    --- joins the class only when EVERY actor of the sorted list has it readable (one key shape per call,
+    --- so out of combat it stays class + spec), and in combat the class alone.
+    ---
+    --- It is not a real identity: two players of the same class (or spec) collide. That is why the
     --- key is only used when it is **unique in both lists** -- the source one and the metric's. In
     --- a tie the addon returns nil and the cell stays empty, which is better than swapping the
     --- numbers of two players.
+    local withSpec = true
+    for i = 1, #sources do
+        local icon = sources[i].specIconID
+        if icon == nil or issecretvalue(icon) then withSpec = false; break end
+    end
     local function IdentityKey(source)
-        local class, icon = source.classFilename, source.specIconID
+        local mine = source.isLocalPlayer
+        if mine ~= nil and not issecretvalue(mine) and mine == true then return "@player" end
+        local class = source.classFilename
         if class == nil or issecretvalue(class) then return nil end
+        if not withSpec then return tostring(class) end
+        local icon = source.specIconID
         if icon == nil or issecretvalue(icon) then return nil end
         return tostring(class) .. "/" .. tostring(icon)
     end
@@ -715,9 +729,17 @@ function Data.GetRows(sessionType, sortKey, columns, maxRows, ascending, offset)
             end
         end
 
+        -- An identity seen ONLY in the list being walked is not a repeat: outside the deaths metric a list has one
+        -- entry per actor, so two of a class that the lists before did not have are two players (two
+        -- healers of one class in combat, where the class is the whole key). `vistoIdentidade` keeps WHICH
+        -- metric saw the key (`true` = the sorted one), and each metric is walked once -- the total and the
+        -- rate columns share it.
+        local feitas = { [sortDef.attr] = true }
         for c = 1, #columns do
             local def = Data.GetColumn(columns[c])
-            if def and def.attr ~= sortDef.attr then
+            if def and not feitas[def.attr] then
+                feitas[def.attr] = true
+                local porEntrada = def.field ~= "count"
                 local outra = SessionFor(def.attr)
                 local lista = outra and outra.combatSources
                 for i = 1, (lista and #lista or 0) do
@@ -733,8 +755,9 @@ function Data.GetRows(sessionType, sortKey, columns, maxRows, ascending, offset)
                         end
                     else
                         local key = IdentityKey(source)
-                        if key and not vistoIdentidade[key] then
-                            vistoIdentidade[key] = true
+                        local visto = key and vistoIdentidade[key]
+                        if key and (not visto or (porEntrada and visto == def.attr)) then
+                            vistoIdentidade[key] = def.attr
                             novo = true
                         end
                     end
